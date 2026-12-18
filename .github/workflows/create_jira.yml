@@ -5,24 +5,25 @@ on:
     types:
       - opened
 
-permissions: {}
+permissions:
+  contents: read
 
 jobs:
   create_jira:
     name: Create Jira Ticket
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-latest-large
     environment: IssueTracker
     steps:
-      # No third-party actions: calls the Jira REST API directly with curl/jq
-      # (preinstalled on GitHub-hosted runners), so there is nothing to SHA-pin.
-      # Untrusted issue fields are passed via env vars, never interpolated into the script.
+      # Calls the Jira REST API directly (no third-party actions) so the workflow
+      # complies with the SHA-pinned / allow-listed actions policy.
       - name: Create Jira issue
         env:
           JIRA_BASE_URL: ${{ secrets.JIRA_BASE_URL }}
           JIRA_USER_EMAIL: ${{ secrets.JIRA_USER_EMAIL }}
           JIRA_API_TOKEN: ${{ secrets.JIRA_TOKEN }}
-          JIRA_EPIC_KEY: ${{ secrets.JIRA_EPIC_KEY }}
           JIRA_PROJECT: ${{ secrets.JIRA_PROJECT }}
+          JIRA_EPIC_KEY: ${{ secrets.JIRA_EPIC_KEY }}
+          # Passed via env (not interpolated into the script) to avoid script injection
           REPO_NAME: ${{ github.event.repository.name }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
           ISSUE_TITLE: ${{ github.event.issue.title }}
@@ -34,8 +35,8 @@ jobs:
           payload=$(jq -n \
             --arg project "$JIRA_PROJECT" \
             --arg epic "$JIRA_EPIC_KEY" \
-            --arg summary "[${REPO_NAME}] (${ISSUE_NUMBER}): ${ISSUE_TITLE}" \
-            --arg description "Github Link: ${ISSUE_URL}"$'\n'"${ISSUE_BODY}" \
+            --arg summary "[$REPO_NAME] ($ISSUE_NUMBER): $ISSUE_TITLE" \
+            --arg description "Github Link: $ISSUE_URL"$'\n'"$ISSUE_BODY" \
             '{fields: {
                 project: {key: $project},
                 issuetype: {name: "Bug"},
@@ -45,7 +46,7 @@ jobs:
             }}')
 
           response=$(curl --silent --show-error --write-out '\n%{http_code}' \
-            --user "${JIRA_USER_EMAIL}:${JIRA_API_TOKEN}" \
+            --user "$JIRA_USER_EMAIL:$JIRA_API_TOKEN" \
             --header 'Content-Type: application/json' \
             --data "$payload" \
             "${JIRA_BASE_URL%/}/rest/api/2/issue")
@@ -54,8 +55,8 @@ jobs:
           body=$(sed '$d' <<<"$response")
 
           if [[ "$status" != 2* ]]; then
-            echo "Jira API returned HTTP ${status}: ${body}" >&2
+            echo "Jira issue creation failed (HTTP $status): $body" >&2
             exit 1
           fi
 
-          echo "Issue $(jq -r .key <<<"$body") was created"
+          echo "Issue $(jq -r '.key' <<<"$body") was created"
